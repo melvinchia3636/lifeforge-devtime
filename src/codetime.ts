@@ -1,5 +1,5 @@
 /* eslint-disable style/brace-style */
-/* eslint-disable style/comma-dangle */
+
 /* eslint-disable antfu/if-newline */
 /* eslint-disable style/operator-linebreak */
 import type { Got } from 'got'
@@ -16,6 +16,7 @@ import { getGitCurrentBranch, getGitOriginUrl } from './utils'
 export class CodeTime {
   osName = osName()
   out: vscode.OutputChannel = vscode.window.createOutputChannel('Codetime')
+  private lastEventLogTime = 0
   private debounceTimer?: NodeJS.Timeout
 
   private debounce(func: any, wait: number) {
@@ -48,7 +49,7 @@ export class CodeTime {
   }
 
   private statusBar: vscode.StatusBarItem = vscode.window.createStatusBarItem(
-    vscode.StatusBarAlignment.Left
+    vscode.StatusBarAlignment.Left,
   )
 
   public disposable!: vscode.Disposable
@@ -107,12 +108,12 @@ export class CodeTime {
     vscode.window.onDidChangeTextEditorSelection(
       this.onChangeTextEditorSelection,
       this,
-      events
+      events,
     )
     vscode.window.onDidChangeTextEditorVisibleRanges(
       this.onChangeTextEditorVisibleRanges,
       this,
-      events
+      events,
     )
     vscode.window.onDidChangeWindowState(this.onFocus, this, events)
     vscode.workspace.onDidSaveTextDocument(this.onSave, this, events)
@@ -144,7 +145,7 @@ export class CodeTime {
   }
 
   private onChangeTextEditorSelection(
-    e: vscode.TextEditorSelectionChangeEvent
+    e: vscode.TextEditorSelectionChangeEvent,
   ) {
     if (e.textEditor.document.uri.scheme === 'output') return
 
@@ -157,7 +158,7 @@ export class CodeTime {
 
       this.onChange(events.CHANGE_EDITOR_VISIBLE_RANGES)
     },
-    300
+    300,
   ) // 300毫秒的节流时间
 
   private onFocus(_e: vscode.WindowState) {
@@ -189,6 +190,9 @@ export class CodeTime {
   }
 
   private onChange(eventName = 'unknown') {
+    const now = Date.now()
+    if (now - this.lastEventLogTime < 30000) return
+    this.lastEventLogTime = now
     const editor = vscode.window.activeTextEditor
     const workspaceName = vscode.workspace.name
     const workspaceRoot = vscode.workspace.workspaceFolders
@@ -224,7 +228,7 @@ export class CodeTime {
           this.out.appendLine(JSON.stringify(data))
           // Post data
           this.client
-            .post('code-time/eventLog', { json: data })
+            .post('codeTime/eventLog', { json: data })
             .catch((e: { response: { statusCode: number } }) => {
               this.out.appendLine(`Error: ${e}`)
               // TODO: Append Data To Local
@@ -251,7 +255,7 @@ export class CodeTime {
       case 'today': {
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
         const now = new Date(
-          new Date().toLocaleString('en-US', { timeZone: tz })
+          new Date().toLocaleString('en-US', { timeZone: tz }),
         )
         const hours = now.getHours()
         minutes = now.getMinutes()
@@ -272,15 +276,15 @@ export class CodeTime {
       }
     }
     this.client
-      .get<{ data: { minutes: number } }>(
-        `code-time/user/minutes?minutes=${minutes}`
-      )
+      .get<{
+        data: { minutes: number }
+      }>(`codeTime/user/minutes?minutes=${minutes}`)
       .then((res) => {
         const { minutes } = res.body.data
         this.statusBar.text = `$(watch) ${getDurationText(minutes * 60 * 1000)}`
         if (showSuccess) {
           vscode.window.showInformationMessage(
-            'Lifeforge CodeTime: URL set successfully, please check the status bar'
+            'Lifeforge CodeTime: URL set successfully, please check the status bar',
           )
         }
       })
@@ -290,7 +294,7 @@ export class CodeTime {
     vscode.window
       .showQuickPick(
         ['Total code time', '24h code time', 'Today code time'],
-        {}
+        {},
       )
       .then((v) => {
         let key = 'total'

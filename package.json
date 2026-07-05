@@ -2,7 +2,7 @@
   "publisher": "Lifeforge",
   "name": "lifeforge-devtime",
   "displayName": "Lifeforge DevTime",
-  "version": "0.26.9",
+  "version": "0.26.24",
   "description": "Record your code grinding time in your Lifeforge instance.",
   "homepage": "https://docs.lifeforge.melvinchia.dev",
   "repository": {

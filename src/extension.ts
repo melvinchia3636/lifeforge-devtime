@@ -14,7 +14,7 @@ export function activate(context: vscode.ExtensionContext) {
     codetime.codeTimeInStatBar()
   })
   vscode.commands.registerCommand('codetime.toDashboard', () => {
-    const url = `${codetime.getURL()}/code-time`
+    const url = `${codetime.getURL()}/codeTime`
     vscode.env.openExternal(vscode.Uri.parse(url))
   })
 }
