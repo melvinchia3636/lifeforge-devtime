@@ -389,7 +389,7 @@ export class CodeTime {
       this.out.appendLine(JSON.stringify(data))
       // Post data
       this.client
-        .post('code_time/eventLog', { json: data })
+        .post('modules/code_time/eventLog', { json: data })
         .catch((e: { response: { statusCode: number } }) => {
           this.out.appendLine(`Error: ${e}`)
           // TODO: Append Data To Local
@@ -517,7 +517,7 @@ export class CodeTime {
     this.client
       .get<{
         data: { minutes: number }
-      }>(`code_time/user/minutes?minutes=${minutes}`)
+      }>(`modules/code_time/user/minutes?minutes=${minutes}`)
       .then((res) => {
         const { minutes } = res.body.data
         this.statusBar.text = `$(watch) ${getDurationText(minutes * 60 * 1000)}`
