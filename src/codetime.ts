@@ -3,7 +3,10 @@
 /* eslint-disable antfu/if-newline */
 /* eslint-disable style/operator-linebreak */
 import type { Got } from 'got'
+import * as fs from 'node:fs'
+import * as http from 'node:http'
 import * as os from 'node:os'
+import * as path from 'node:path'
 import { got } from 'got'
 
 import osName from 'os-name'
@@ -13,11 +16,80 @@ import * as events from './events'
 import { getDurationText } from './getDurationText'
 import { getGitCurrentBranch, getGitOriginUrl } from './utils'
 
+const OPEN_CODE_PLUGIN_SOURCE = `// Managed by Lifeforge CodeTime VS Code extension.
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+const bridgeFile = join(homedir(), '.lifeforge-codetime', 'opencode-bridge.json')
+
+function sendActivity(eventType, directory) {
+  try {
+    const info = JSON.parse(readFileSync(bridgeFile, 'utf8'))
+    if (!info || !info.port || !info.token) return
+    const url = 'http://127.0.0.1:' + info.port + '/activity'
+    void fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-codetime-token': info.token,
+      },
+      body: JSON.stringify({
+        eventType,
+        directory: directory || '',
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {})
+  }
+  catch {
+    // Extension not running or bridge unavailable.
+  }
+}
+
+export default {
+  id: 'lifeforge-codetime',
+  async setup(ctx) {
+    const directory = (ctx.location && ctx.location.directory) || ''
+    const disposables = []
+    const track = async (hook) => {
+      if (hook && typeof hook.dispose === 'function') disposables.push(hook)
+    }
+    if (ctx.session && ctx.session.hook) {
+      await track(await ctx.session.hook('prompt', () => {
+        sendActivity('opencodePrompt', directory)
+      }))
+      await track(await ctx.session.hook('context', () => {
+        sendActivity('opencodeActivity', directory)
+      }))
+    }
+    if (ctx.tool && ctx.tool.hook) {
+      await track(await ctx.tool.hook('execute.after', () => {
+        sendActivity('opencodeToolExecuted', directory)
+      }))
+    }
+    return async () => {
+      for (const disposable of disposables) {
+        try {
+          await disposable.dispose()
+        }
+        catch {}
+      }
+    }
+  },
+}
+`
+
 export class CodeTime {
   osName = osName()
   out: vscode.OutputChannel = vscode.window.createOutputChannel('Codetime')
   private lastEventLogTime = 0
   private debounceTimer?: NodeJS.Timeout
+  private openCodeServer?: http.Server
+  private openCodeBridgeFile = path.join(
+    os.homedir(),
+    '.lifeforge-codetime',
+    'opencode-bridge.json',
+  )
 
   private debounce(func: any, wait: number) {
     return (...args: any) => {
@@ -92,6 +164,7 @@ export class CodeTime {
     this.statusBar.text = '$(clock) Lifeforge CodeTime: Initializing...'
     this.statusBar.show()
     this.setupEventListeners()
+    this.startOpenCodeBridge()
     this.getCurrentDuration()
     this.inter = setInterval(() => {
       this.getCurrentDuration()
@@ -102,26 +175,87 @@ export class CodeTime {
 
   private setupEventListeners(): void {
     // subscribe to selection change and editor activation events
-    const events: vscode.Disposable[] = []
-    vscode.workspace.onDidChangeTextDocument(this.onEdit, this, events)
-    vscode.window.onDidChangeActiveTextEditor(this.onEditor, this, events)
+    const disposables: vscode.Disposable[] = []
+    vscode.workspace.onDidChangeTextDocument(this.onEdit, this, disposables)
+    vscode.window.onDidChangeActiveTextEditor(this.onEditor, this, disposables)
     vscode.window.onDidChangeTextEditorSelection(
       this.onChangeTextEditorSelection,
       this,
-      events,
+      disposables,
     )
     vscode.window.onDidChangeTextEditorVisibleRanges(
       this.onChangeTextEditorVisibleRanges,
       this,
-      events,
+      disposables,
     )
-    vscode.window.onDidChangeWindowState(this.onFocus, this, events)
-    vscode.workspace.onDidSaveTextDocument(this.onSave, this, events)
-    vscode.workspace.onDidCreateFiles(this.onCreate, this, events)
+    vscode.window.onDidChangeWindowState(this.onFocus, this, disposables)
+    vscode.workspace.onDidSaveTextDocument(this.onSave, this, disposables)
+    vscode.workspace.onDidCreateFiles(this.onCreate, this, disposables)
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('codetime')) this.getCurrentDuration()
     })
-    this.disposable = vscode.Disposable.from(...events)
+    vscode.window.onDidChangeTerminalState(
+      (terminal) => {
+        if (terminal.state.isInteractedWith) {
+          this.onChange(events.TERMINAL_INTERACTED, terminal)
+        }
+      },
+      this,
+      disposables,
+    )
+    vscode.window.onDidChangeActiveTerminal(
+      (terminal) => {
+        if (terminal) this.onChange(events.TERMINAL_ACTIVATED, terminal)
+      },
+      this,
+      disposables,
+    )
+    this.setupTerminalShellIntegrationListeners(disposables)
+    this.disposable = vscode.Disposable.from(...disposables)
+  }
+
+  private setupTerminalShellIntegrationListeners(
+    disposables: vscode.Disposable[],
+  ): void {
+    interface ShellIntegrationLike {
+      onDidEndCommandExecution: (
+        listener: () => void,
+      ) => vscode.Disposable
+    }
+    interface ShellIntegrationChangeEventLike {
+      terminal: vscode.Terminal
+      shellIntegration: ShellIntegrationLike
+    }
+    const terminalApi = vscode.window as unknown as {
+      onDidStartTerminalShellIntegration?: (
+        listener: (e: ShellIntegrationChangeEventLike) => void,
+      ) => vscode.Disposable
+      onDidChangeTerminalShellIntegration?: (
+        listener: (e: ShellIntegrationChangeEventLike) => void,
+      ) => vscode.Disposable
+    }
+    const attached = new WeakSet<ShellIntegrationLike>()
+    const attach = (e: ShellIntegrationChangeEventLike) => {
+      if (!e.shellIntegration || attached.has(e.shellIntegration)) return
+      attached.add(e.shellIntegration)
+      disposables.push(
+        e.shellIntegration.onDidEndCommandExecution(() => {
+          this.onChange(events.TERMINAL_COMMAND_EXECUTED, e.terminal)
+        }),
+      )
+    }
+    const startListener = terminalApi.onDidStartTerminalShellIntegration
+    if (startListener) {
+      disposables.push(
+        startListener.call(vscode.window, (e) => attach(e)),
+      )
+    }
+    const changeListener = terminalApi.onDidChangeTerminalShellIntegration
+    if (changeListener) {
+      disposables.push(
+        changeListener.call(vscode.window, (e) => attach(e)),
+      )
+    }
   }
 
   private onEdit(e: vscode.TextDocumentChangeEvent) {
@@ -183,58 +317,163 @@ export class CodeTime {
       case events.FILE_ADDED_LINE:
       case events.FILE_REMOVED:
       case events.FILE_SAVED:
+      case events.TERMINAL_COMMAND_EXECUTED:
         return 'write'
       default:
         return 'read'
     }
   }
 
-  private onChange(eventName = 'unknown') {
+  private onChange(
+    eventName = 'unknown',
+    terminal?: vscode.Terminal,
+    openCodeDirectory?: string,
+  ) {
     const now = Date.now()
     if (now - this.lastEventLogTime < 30000) return
     this.lastEventLogTime = now
     const editor = vscode.window.activeTextEditor
     const workspaceName = vscode.workspace.name
     const workspaceRoot = vscode.workspace.workspaceFolders
-    if (workspaceRoot && editor) {
-      const doc = editor.document
-      if (doc) {
-        const lang: string = doc.languageId
-        const absoluteFilePath = doc.fileName
-        let relativeFilePath: string =
-          vscode.workspace.asRelativePath(absoluteFilePath)
-        if (relativeFilePath === absoluteFilePath)
-          relativeFilePath = '[other workspace]'
+    if (!openCodeDirectory && (!workspaceRoot || (!editor && !terminal)))
+      return
 
-        if (relativeFilePath) {
-          const time: number = Date.now()
-          const origin = getGitOriginUrl()
-          const branch = getGitCurrentBranch()
-          const data = {
-            project: workspaceName,
-            language: lang,
-            relativeFile: relativeFilePath,
-            absoluteFile: absoluteFilePath,
-            editor: 'VSCode',
-            platform: this.osName,
-            eventTime: time,
-            eventType: eventName,
-            platformArch: this.platfromArch,
-            plugin: 'VSCode',
-            gitOrigin: origin,
-            gitBranch: branch,
-            operationType: this.getOperationType(eventName),
-          }
-          this.out.appendLine(JSON.stringify(data))
-          // Post data
-          this.client
-            .post('codeTime/eventLog', { json: data })
-            .catch((e: { response: { statusCode: number } }) => {
-              this.out.appendLine(`Error: ${e}`)
-              // TODO: Append Data To Local
-            })
+    let project = workspaceName
+    let lang = 'shell'
+    let absoluteFilePath = ''
+    let relativeFilePath = terminal?.name ?? ''
+    if (openCodeDirectory) {
+      project = path.basename(openCodeDirectory) || workspaceName
+      lang = 'opencode'
+      absoluteFilePath = openCodeDirectory
+      relativeFilePath = 'opencode'
+    } else if (terminal) {
+      const shellIntegration = (
+        terminal as vscode.Terminal & {
+          shellIntegration?: { cwd?: vscode.Uri }
         }
+      ).shellIntegration
+      absoluteFilePath =
+        shellIntegration?.cwd?.fsPath ?? workspaceRoot?.[0]?.uri.fsPath ?? ''
+      if (workspaceName) relativeFilePath = `${terminal.name} - ${workspaceName}`
+    } else if (editor) {
+      const doc = editor.document
+      lang = doc.languageId
+      absoluteFilePath = doc.fileName
+      relativeFilePath = vscode.workspace.asRelativePath(absoluteFilePath)
+      if (relativeFilePath === absoluteFilePath)
+        relativeFilePath = '[other workspace]'
+    }
+
+    if (relativeFilePath) {
+      const time: number = Date.now()
+      const gitCwd =
+        openCodeDirectory || workspaceRoot?.[0]?.uri.fsPath || undefined
+      const origin = getGitOriginUrl(gitCwd)
+      const branch = getGitCurrentBranch(gitCwd)
+      const data = {
+        project,
+        language: lang,
+        relativeFile: relativeFilePath,
+        absoluteFile: absoluteFilePath,
+        editor: 'VSCode',
+        platform: this.osName,
+        eventTime: time,
+        eventType: eventName,
+        platformArch: this.platfromArch,
+        plugin: 'VSCode',
+        gitOrigin: origin,
+        gitBranch: branch,
+        operationType: this.getOperationType(eventName),
       }
+      this.out.appendLine(JSON.stringify(data))
+      // Post data
+      this.client
+        .post('code_time/eventLog', { json: data })
+        .catch((e: { response: { statusCode: number } }) => {
+          this.out.appendLine(`Error: ${e}`)
+          // TODO: Append Data To Local
+        })
+    }
+  }
+
+  private startOpenCodeBridge() {
+    try {
+      fs.mkdirSync(path.dirname(this.openCodeBridgeFile), { recursive: true })
+      const token = v4()
+      const server = http.createServer((req, res) => {
+        if (req.method !== 'POST' || req.url !== '/activity') {
+          res.statusCode = 404
+          res.end()
+          return
+        }
+        if (req.headers['x-codetime-token'] !== token) {
+          res.statusCode = 403
+          res.end()
+          return
+        }
+        let body = ''
+        req.on('data', (chunk: Buffer) => {
+          body += chunk.toString()
+          if (body.length > 10000) req.destroy()
+        })
+        req.on('end', () => {
+          try {
+            const payload = JSON.parse(body || '{}') as {
+              eventType?: string
+              directory?: string
+            }
+            const eventType =
+              typeof payload.eventType === 'string'
+                ? payload.eventType
+                : events.OPENCODE_ACTIVITY
+            const directory =
+              (typeof payload.directory === 'string' && payload.directory) ||
+              vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ||
+              os.homedir()
+            this.onChange(eventType, undefined, directory)
+          } catch {}
+          res.setHeader('content-type', 'application/json')
+          res.end('{"ok":true}')
+        })
+      })
+      server.on('error', (e) => {
+        this.out.appendLine(`OpenCode bridge error: ${e}`)
+      })
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address()
+        if (address && typeof address === 'object') {
+          fs.writeFileSync(
+            this.openCodeBridgeFile,
+            JSON.stringify({ port: address.port, token }),
+          )
+        }
+      })
+      this.openCodeServer = server
+      this.installOpenCodePlugin()
+    } catch (e) {
+      this.out.appendLine(`Failed to start OpenCode bridge: ${e}`)
+    }
+  }
+
+  private installOpenCodePlugin() {
+    try {
+      const configHome =
+        process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
+      const openCodeConfigDir = path.join(configHome, 'opencode')
+      if (!fs.existsSync(openCodeConfigDir)) return
+      const pluginsDir = path.join(openCodeConfigDir, 'plugins')
+      fs.mkdirSync(pluginsDir, { recursive: true })
+      const pluginFile = path.join(pluginsDir, 'lifeforge-codetime.ts')
+      if (
+        fs.existsSync(pluginFile) &&
+        fs.readFileSync(pluginFile, 'utf8') === OPEN_CODE_PLUGIN_SOURCE
+      ) {
+        return
+      }
+      fs.writeFileSync(pluginFile, OPEN_CODE_PLUGIN_SOURCE)
+    } catch (e) {
+      this.out.appendLine(`Failed to install OpenCode plugin: ${e}`)
     }
   }
 
@@ -278,7 +517,7 @@ export class CodeTime {
     this.client
       .get<{
         data: { minutes: number }
-      }>(`codeTime/user/minutes?minutes=${minutes}`)
+      }>(`code_time/user/minutes?minutes=${minutes}`)
       .then((res) => {
         const { minutes } = res.body.data
         this.statusBar.text = `$(watch) ${getDurationText(minutes * 60 * 1000)}`
@@ -324,5 +563,9 @@ export class CodeTime {
     this.statusBar.dispose()
     this.disposable.dispose()
     clearInterval(this.inter)
+    this.openCodeServer?.close()
+    try {
+      fs.rmSync(this.openCodeBridgeFile, { force: true })
+    } catch {}
   }
 }

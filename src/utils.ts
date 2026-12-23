@@ -1,14 +1,15 @@
 import { execSync } from 'node:child_process'
 import * as vscode from 'vscode'
 
-export function getGitOriginUrl() {
+export function getGitOriginUrl(cwd?: string) {
   try {
     const folder = vscode.workspace.workspaceFolders?.[0] ?? null
-    if (!folder)
+    const workingDirectory = cwd ?? folder?.uri.fsPath
+    if (!workingDirectory)
       return ''
 
     const gitOriginUrl = execSync('git remote get-url origin', {
-      cwd: folder.uri.fsPath,
+      cwd: workingDirectory,
     }).toString().trim()
     // if is fatal: Not a git repository (or any of the parent directories): .git, return empty string
     if (gitOriginUrl.includes('fatal:'))
@@ -22,14 +23,15 @@ export function getGitOriginUrl() {
   }
 }
 
-export function getGitCurrentBranch() {
+export function getGitCurrentBranch(cwd?: string) {
   try {
     const folder = vscode.workspace.workspaceFolders?.[0] ?? null
-    if (!folder)
+    const workingDirectory = cwd ?? folder?.uri.fsPath
+    if (!workingDirectory)
       return ''
 
     const gitBranch = execSync('git rev-parse --abbrev-ref HEAD', {
-      cwd: folder.uri.fsPath,
+      cwd: workingDirectory,
     }).toString().trim()
     if (gitBranch.includes('fatal:'))
       return ''
