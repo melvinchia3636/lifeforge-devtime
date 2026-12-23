@@ -1,7 +1,7 @@
 {
   "publisher": "Lifeforge",
   "name": "lifeforge-devtime",
-  "displayName": "Lifeforge DevTime",
+  "displayName": "Lifeforge Dev Time",
   "version": "0.26.29",
   "description": "Record your code grinding time in your Lifeforge instance.",
   "homepage": "https://docs.lifeforge.melvinchia.dev",
@@ -35,19 +35,19 @@
     "commands": [
       {
         "command": "codetime.getURL",
-        "title": "Lifeforge DevTime: Enter Lifeforge API Host URL"
+        "title": "Lifeforge Dev Time: Enter Lifeforge API Host URL"
       },
       {
         "command": "codetime.toDashboard",
-        "title": "Lifeforge DevTime: Browse dashboard"
+        "title": "Lifeforge Dev Time: Browse dashboard"
       },
       {
         "command": "codetime.codeTimeInStatusBar",
-        "title": "Lifeforge DevTime: Select status bar info"
+        "title": "Lifeforge Dev Time: Select status bar info"
       }
     ],
     "configuration": {
-      "title": "LifeForge DevTime",
+      "title": "Lifeforge Dev Time",
       "properties": {
         "codetime.statusBarInfo": {
           "type": "string",

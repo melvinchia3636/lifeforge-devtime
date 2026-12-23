@@ -16,7 +16,7 @@ import * as events from './events'
 import { getDurationText } from './getDurationText'
 import { getGitCurrentBranch, getGitOriginUrl } from './utils'
 
-const OPEN_CODE_PLUGIN_SOURCE = `// Managed by Lifeforge CodeTime VS Code extension.
+const OPEN_CODE_PLUGIN_SOURCE = `// Managed by Lifeforge Dev Time VS Code extension.
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -81,7 +81,7 @@ export default {
 
 export class CodeTime {
   osName = osName()
-  out: vscode.OutputChannel = vscode.window.createOutputChannel('Codetime')
+  out: vscode.OutputChannel = vscode.window.createOutputChannel('Lifeforge Dev Time')
   private lastEventLogTime = 0
   private debounceTimer?: NodeJS.Timeout
   private openCodeServer?: http.Server
@@ -102,7 +102,7 @@ export class CodeTime {
     vscode.window
       .showInputBox({
         password: false,
-        placeHolder: 'Lifeforge CodeTime: Input Your Lifeforge API host URL',
+        placeHolder: 'Lifeforge Dev Time: Input Your Lifeforge API host URL',
       })
       .then((url) => {
         if (url && this.isURL(url)) {
@@ -112,7 +112,7 @@ export class CodeTime {
         } else {
           vscode.window.showErrorMessage('Please enter a valid URL')
           this.statusBar.text =
-            '$(clock) Lifeforge CodeTime: Cannot connect to Lifeforge'
+            '$(clock) Lifeforge Dev Time: Cannot connect to Lifeforge'
           this.statusBar.tooltip = 'Enter Lifeforge API host URL'
           this.statusBar.command = 'codetime.getURL'
           this.lifeforgeAPIHost = ''
@@ -139,7 +139,7 @@ export class CodeTime {
       prefixUrl: this.lifeforgeAPIHost,
       responseType: 'json',
       headers: {
-        'User-Agent': 'CodeTime Client',
+        'User-Agent': 'Lifeforge Dev Time Client',
       },
     })
     this.session = v4()
@@ -161,7 +161,7 @@ export class CodeTime {
   }
 
   private init(): void {
-    this.statusBar.text = '$(clock) Lifeforge CodeTime: Initializing...'
+    this.statusBar.text = '$(clock) Lifeforge Dev Time: Initializing...'
     this.statusBar.show()
     this.setupEventListeners()
     this.startOpenCodeBridge()
@@ -481,14 +481,14 @@ export class CodeTime {
     const key = vscode.workspace.getConfiguration('codetime').statusBarInfo
     if (this.lifeforgeAPIHost === '') {
       this.statusBar.text =
-        '$(clock) Lifeforge CodeTime: Without Lifeforge API host URL'
+        '$(clock) Lifeforge Dev Time: Without Lifeforge API host URL'
       this.statusBar.tooltip = 'Enter Lifeforge API host URL'
       this.statusBar.command = 'codetime.getURL'
       return
     }
     this.statusBar.command = 'codetime.toDashboard'
     this.statusBar.tooltip =
-      'Lifeforge CodeTime: Head to the dashboard for statistics'
+      'Lifeforge Dev Time: Head to the dashboard for statistics'
     let minutes = 60 * 24
     switch (key) {
       case 'today': {
@@ -523,7 +523,7 @@ export class CodeTime {
         this.statusBar.text = `$(watch) ${getDurationText(minutes * 60 * 1000)}`
         if (showSuccess) {
           vscode.window.showInformationMessage(
-            'Lifeforge CodeTime: URL set successfully, please check the status bar',
+            'Lifeforge Dev Time: URL set successfully, please check the status bar',
           )
         }
       })
