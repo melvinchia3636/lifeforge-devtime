@@ -38,6 +38,10 @@
         "title": "Lifeforge Dev Time: Enter Lifeforge API Host URL"
       },
       {
+        "command": "codetime.getToken",
+        "title": "Lifeforge Dev Time: Enter Code Time Ingest Token"
+      },
+      {
         "command": "codetime.toDashboard",
         "title": "Lifeforge Dev Time: Browse dashboard"
       },

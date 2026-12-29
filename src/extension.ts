@@ -6,9 +6,12 @@ import { CodeTime } from './codetime'
 let codetime: CodeTime
 
 export function activate(context: vscode.ExtensionContext) {
-  codetime = new CodeTime(context.globalState)
+  codetime = new CodeTime(context.globalState, context.secrets)
   vscode.commands.registerCommand('codetime.getURL', () => {
     codetime.setURL()
+  })
+  vscode.commands.registerCommand('codetime.getToken', () => {
+    codetime.setToken()
   })
   vscode.commands.registerCommand('codetime.codeTimeInStatusBar', () => {
     codetime.codeTimeInStatBar()

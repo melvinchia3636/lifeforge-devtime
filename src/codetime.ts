@@ -81,7 +81,9 @@ export default {
 
 export class CodeTime {
   osName = osName()
-  out: vscode.OutputChannel = vscode.window.createOutputChannel('Lifeforge Dev Time')
+  out: vscode.OutputChannel =
+    vscode.window.createOutputChannel('Lifeforge Dev Time')
+
   private lastEventLogTime = 0
   private debounceTimer?: NodeJS.Timeout
   private openCodeServer?: http.Server
@@ -126,13 +128,16 @@ export class CodeTime {
 
   public disposable!: vscode.Disposable
   state: vscode.Memento
+  secrets: vscode.SecretStorage
   client: Got
   userId: number
   lifeforgeAPIHost: string = ''
+  ingestToken: string = ''
   inter!: NodeJS.Timeout
   session: string
-  constructor(state: vscode.Memento) {
+  constructor(state: vscode.Memento, secrets: vscode.SecretStorage) {
     this.state = state
+    this.secrets = secrets
     this.userId = this.getUserId()
     this.initSetURL()
     this.client = got.extend({
@@ -144,6 +149,29 @@ export class CodeTime {
     })
     this.session = v4()
     this.init()
+    this.loadToken()
+  }
+
+  private loadToken() {
+    this.secrets.get('lifeforgeIngestToken').then((token) => {
+      this.ingestToken = token || ''
+      this.getCurrentDuration()
+    })
+  }
+
+  setToken() {
+    vscode.window
+      .showInputBox({
+        password: true,
+        placeHolder: 'Lifeforge Dev Time: Input your code-time ingest token',
+      })
+      .then(async (token) => {
+        const trimmed = token?.trim()
+        if (!trimmed) return
+        await this.secrets.store('lifeforgeIngestToken', trimmed)
+        this.ingestToken = trimmed
+        this.getCurrentDuration(true)
+      })
   }
 
   getUserId(): number {
@@ -218,9 +246,7 @@ export class CodeTime {
     disposables: vscode.Disposable[],
   ): void {
     interface ShellIntegrationLike {
-      onDidEndCommandExecution: (
-        listener: () => void,
-      ) => vscode.Disposable
+      onDidEndCommandExecution: (listener: () => void) => vscode.Disposable
     }
     interface ShellIntegrationChangeEventLike {
       terminal: vscode.Terminal
@@ -246,15 +272,11 @@ export class CodeTime {
     }
     const startListener = terminalApi.onDidStartTerminalShellIntegration
     if (startListener) {
-      disposables.push(
-        startListener.call(vscode.window, (e) => attach(e)),
-      )
+      disposables.push(startListener.call(vscode.window, (e) => attach(e)))
     }
     const changeListener = terminalApi.onDidChangeTerminalShellIntegration
     if (changeListener) {
-      disposables.push(
-        changeListener.call(vscode.window, (e) => attach(e)),
-      )
+      disposables.push(changeListener.call(vscode.window, (e) => attach(e)))
     }
   }
 
@@ -335,8 +357,7 @@ export class CodeTime {
     const editor = vscode.window.activeTextEditor
     const workspaceName = vscode.workspace.name
     const workspaceRoot = vscode.workspace.workspaceFolders
-    if (!openCodeDirectory && (!workspaceRoot || (!editor && !terminal)))
-      return
+    if (!openCodeDirectory && (!workspaceRoot || (!editor && !terminal))) return
 
     let project = workspaceName
     let lang = 'shell'
@@ -355,7 +376,8 @@ export class CodeTime {
       ).shellIntegration
       absoluteFilePath =
         shellIntegration?.cwd?.fsPath ?? workspaceRoot?.[0]?.uri.fsPath ?? ''
-      if (workspaceName) relativeFilePath = `${terminal.name} - ${workspaceName}`
+      if (workspaceName)
+        relativeFilePath = `${terminal.name} - ${workspaceName}`
     } else if (editor) {
       const doc = editor.document
       lang = doc.languageId
@@ -388,12 +410,17 @@ export class CodeTime {
       }
       this.out.appendLine(JSON.stringify(data))
       // Post data
-      this.client
-        .post('modules/code_time/eventLog', { json: data })
-        .catch((e: { response: { statusCode: number } }) => {
-          this.out.appendLine(`Error: ${e}`)
-          // TODO: Append Data To Local
-        })
+      if (this.lifeforgeAPIHost && this.ingestToken) {
+        this.client
+          .post('modules/code_time/eventLog', {
+            searchParams: { token: this.ingestToken },
+            json: data,
+          })
+          .catch((e: { response: { statusCode: number } }) => {
+            this.out.appendLine(`Error: ${e}`)
+            // TODO: Append Data To Local
+          })
+      }
     }
   }
 
@@ -486,6 +513,12 @@ export class CodeTime {
       this.statusBar.command = 'codetime.getURL'
       return
     }
+    if (this.ingestToken === '') {
+      this.statusBar.text = '$(clock) Lifeforge Dev Time: Without ingest token'
+      this.statusBar.tooltip = 'Enter Lifeforge code-time ingest token'
+      this.statusBar.command = 'codetime.getToken'
+      return
+    }
     this.statusBar.command = 'codetime.toDashboard'
     this.statusBar.tooltip =
       'Lifeforge Dev Time: Head to the dashboard for statistics'
@@ -517,15 +550,22 @@ export class CodeTime {
     this.client
       .get<{
         data: { minutes: number }
-      }>(`modules/code_time/user/minutes?minutes=${minutes}`)
+      }>('modules/code_time/user/minutes', {
+        searchParams: { minutes, token: this.ingestToken },
+      })
       .then((res) => {
         const { minutes } = res.body.data
         this.statusBar.text = `$(watch) ${getDurationText(minutes * 60 * 1000)}`
         if (showSuccess) {
           vscode.window.showInformationMessage(
-            'Lifeforge Dev Time: URL set successfully, please check the status bar',
+            'Lifeforge Dev Time: Saved successfully, please check the status bar',
           )
         }
+      })
+      .catch((e) => {
+        this.out.appendLine(`Error: ${e}`)
+        this.statusBar.text =
+          '$(clock) Lifeforge Dev Time: Cannot connect to Lifeforge'
       })
   }
 
